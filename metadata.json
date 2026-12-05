@@ -1,0 +1,6 @@
+{
+  "name": "Reverse Lab",
+  "description": "Native Android Reverse Engineering Workstation for APK, Manifest, Resource, DEX/Smali/Java Decompilation, and ELF/ARM64 Inspection.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
