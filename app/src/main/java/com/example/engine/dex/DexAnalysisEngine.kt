@@ -47,6 +47,12 @@ class DexAnalysisEngine(
         classLookup.clear()
     }
 
+    fun getOriginalDexFile(dexFileName: String): DexBackedDexFile? = loadedDexFiles[dexFileName]
+
+    fun getClassDexName(descriptor: String): String? = classLookup[descriptor]?.first
+
+    fun getLoadedDexNames(): List<String> = loadedDexFiles.keys.toList()
+
     suspend fun indexApkDexFiles(
         apkFile: File,
         dexFileNames: List<String>,

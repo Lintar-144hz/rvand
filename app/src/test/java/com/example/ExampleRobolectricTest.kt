@@ -39,4 +39,16 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Workstation Settings").assertIsDisplayed()
     }
+
+    @Test
+    fun `navigate to code search and rebuild workspace via bottom navigation`() {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bottom_nav_search").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No Active Workspace").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("bottom_nav_rebuild").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No APK Workspace Active").assertIsDisplayed()
+    }
 }

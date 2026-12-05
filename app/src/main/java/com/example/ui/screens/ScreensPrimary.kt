@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
@@ -266,12 +267,12 @@ fun DashboardScreen(
                 val quickModules = listOf(
                     Triple("DEX & Classes", Icons.Default.Code, WorkstationRoute.DEX_EXPLORER),
                     Triple("Source / Smali", Icons.Default.Description, WorkstationRoute.SOURCE_VIEWER),
+                    Triple("Code Search", Icons.Default.Search, WorkstationRoute.SEARCH),
+                    Triple("Rebuild APK", Icons.Default.Build, WorkstationRoute.REBUILD),
                     Triple("Manifest AXML", Icons.Default.Security, WorkstationRoute.MANIFEST_INSPECTOR),
                     Triple("ELF / ARM64", Icons.Default.Memory, WorkstationRoute.NATIVE_ANALYZER),
                     Triple("Resources", Icons.Outlined.Layers, WorkstationRoute.RESOURCE_EXPLORER),
-                    Triple("APK & ZIP", Icons.Outlined.Archive, WorkstationRoute.APK_EXPLORER),
-                    Triple("Search & Xrefs", Icons.Default.Search, WorkstationRoute.SEARCH),
-                    Triple("Export Report", Icons.Default.Shield, WorkstationRoute.REPORTS)
+                    Triple("APK & ZIP", Icons.Outlined.Archive, WorkstationRoute.APK_EXPLORER)
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     quickModules.chunked(2).forEach { pair ->
@@ -718,7 +719,8 @@ fun ApkExplorerScreen(
 @Composable
 fun ManifestInspectorScreen(
     workspace: ActiveWorkspace?,
-    onPickApk: () -> Unit
+    onPickApk: () -> Unit,
+    onOpenManifestInEditor: () -> Unit = {}
 ) {
     val manifest = workspace?.manifest
     if (workspace == null || manifest == null) {
@@ -867,7 +869,14 @@ fun ManifestInspectorScreen(
                 }
             }
             3 -> {
-                Box(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenManifestInEditor,
+                        border = BorderStroke(1.dp, MutedGold.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth().testTag("manifest_open_editor_button")
+                    ) {
+                        Text("Inspect in Code Editor (Find / Highlight)", color = ChampagneGold)
+                    }
                     CodeViewerPanel(
                         code = manifest.rawXml,
                         language = CodeLanguage.XML,

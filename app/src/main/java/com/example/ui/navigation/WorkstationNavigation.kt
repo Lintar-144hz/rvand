@@ -1,9 +1,11 @@
 package com.example.ui.navigation
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Memory
@@ -25,11 +27,13 @@ enum class WorkstationRoute(
     PROJECTS("projects", "Projects", Icons.Default.FolderSpecial),
     APK_EXPLORER("apk_explorer", "APK Explorer", Icons.Outlined.Archive),
     DEX_EXPLORER("dex_explorer", "DEX Explorer", Icons.Default.Code),
-    SOURCE_VIEWER("source_viewer", "Source Viewer", Icons.Default.Description),
+    SOURCE_VIEWER("source_viewer", "Source & Smali", Icons.Default.Description),
+    FILE_EDITOR("file_editor", "Code Editor", Icons.Default.EditNote),
     MANIFEST_INSPECTOR("manifest_inspector", "Manifest", Icons.Default.Security),
     RESOURCE_EXPLORER("resource_explorer", "Resources", Icons.Outlined.Layers),
     NATIVE_ANALYZER("native_analyzer", "Native ELF", Icons.Default.Memory),
-    SEARCH("search", "Search & Xrefs", Icons.Default.Search),
+    SEARCH("search", "Code Search", Icons.Default.Search),
+    REBUILD("rebuild", "Rebuild APK", Icons.Default.Build),
     REPORTS("reports", "Reports", Icons.Default.FindInPage),
     SETTINGS("settings", "Settings", Icons.Default.Settings);
 
@@ -38,8 +42,8 @@ enum class WorkstationRoute(
             DASHBOARD,
             DEX_EXPLORER,
             SOURCE_VIEWER,
-            MANIFEST_INSPECTOR,
-            NATIVE_ANALYZER
+            SEARCH,
+            REBUILD
         )
     }
 }

@@ -68,10 +68,12 @@ import com.example.ui.navigation.WorkstationRoute
 import com.example.ui.screens.ApkExplorerScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DexExplorerScreen
+import com.example.ui.screens.FileEditorScreen
 import com.example.ui.screens.ManifestInspectorScreen
 import com.example.ui.screens.NativeAnalyzerScreen
 import com.example.ui.screens.OpenApkScreen
 import com.example.ui.screens.ProjectsScreen
+import com.example.ui.screens.RebuildWorkspaceScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ResourceExplorerScreen
 import com.example.ui.screens.SearchScreen
@@ -135,6 +137,12 @@ fun ReverseLabApp(viewModel: MainViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) viewModel.exportReportToUri(uri, asJson = true)
+    }
+
+    val saveRebuiltApkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/vnd.android.package-archive")
+    ) { uri ->
+        if (uri != null) viewModel.exportRebuiltApkToUri(uri)
     }
 
     val launchApkPicker = {
@@ -385,6 +393,9 @@ fun ReverseLabApp(viewModel: MainViewModel = viewModel()) {
                                 decompiled = uiState.decompiledClass,
                                 isLoading = uiState.isDecompilingClass,
                                 defaultShowSmali = settings.showSmaliByDefault,
+                                preferredTab = uiState.sourcePreferredTab,
+                                scrollToLine = uiState.sourceScrollToLine,
+                                editedDocs = uiState.editedDocs,
                                 xrefResults = uiState.xrefResults,
                                 isSearchingXrefs = uiState.isSearchingXrefs,
                                 onPickClass = { navigateTo(WorkstationRoute.DEX_EXPLORER) },
@@ -394,13 +405,40 @@ fun ReverseLabApp(viewModel: MainViewModel = viewModel()) {
                                     if (match != null) {
                                         viewModel.openClassSource(match.descriptor)
                                     }
-                                }
+                                },
+                                onValidateSmali = { txt ->
+                                    viewModel.validateEditorContent(
+                                        kind = com.example.model.EditableFileKind.SMALI,
+                                        content = txt,
+                                        isBinaryCompiledResource = false
+                                    )
+                                },
+                                onSaveSmaliEdit = viewModel::saveSmaliEdit,
+                                onDiscardSmaliEdit = viewModel::discardWorkspaceEdit,
+                                onGoToRebuild = { navigateTo(WorkstationRoute.REBUILD) }
+                            )
+                        }
+                        composable(WorkstationRoute.FILE_EDITOR.route) {
+                            FileEditorScreen(
+                                workspace = uiState.workspace,
+                                document = uiState.activeEditorDoc,
+                                scrollToLine = uiState.editorScrollToLine,
+                                onBrowseResources = { navigateTo(WorkstationRoute.RESOURCE_EXPLORER) },
+                                onValidateContent = viewModel::validateEditorContent,
+                                onSaveDocument = viewModel::saveFileDocumentEdit,
+                                onDiscardEdit = viewModel::discardWorkspaceEdit,
+                                onGoToRebuild = { navigateTo(WorkstationRoute.REBUILD) }
                             )
                         }
                         composable(WorkstationRoute.MANIFEST_INSPECTOR.route) {
                             ManifestInspectorScreen(
                                 workspace = uiState.workspace,
-                                onPickApk = launchApkPicker
+                                onPickApk = launchApkPicker,
+                                onOpenManifestInEditor = {
+                                    viewModel.openEntryInCodeEditor("AndroidManifest.xml") {
+                                        navigateTo(WorkstationRoute.FILE_EDITOR)
+                                    }
+                                }
                             )
                         }
                         composable(WorkstationRoute.RESOURCE_EXPLORER.route) {
@@ -423,23 +461,55 @@ fun ReverseLabApp(viewModel: MainViewModel = viewModel()) {
                         composable(WorkstationRoute.SEARCH.route) {
                             SearchScreen(
                                 workspace = uiState.workspace,
-                                query = uiState.searchQuery,
-                                scope = uiState.searchScope,
-                                results = uiState.searchResults,
+                                query = uiState.globalSearchQuery,
+                                caseSensitive = uiState.globalSearchCaseSensitive,
+                                useRegex = uiState.globalSearchUseRegex,
+                                fileTypeFilter = uiState.globalSearchFileType,
+                                results = uiState.globalSearchResults,
+                                isSearchingGlobal = uiState.isSearchingGlobal,
+                                searchError = uiState.globalSearchError,
                                 xrefQuery = uiState.xrefQuery,
                                 xrefResults = uiState.xrefResults,
                                 isSearchingXrefs = uiState.isSearchingXrefs,
                                 onPickApk = launchApkPicker,
-                                onQueryChange = viewModel::updateSearch,
-                                onRunXref = viewModel::runCrossReferenceSearch,
-                                onOpenClass = { desc ->
-                                    viewModel.openClassSource(desc)
-                                    navigateTo(WorkstationRoute.SOURCE_VIEWER)
+                                onSearchOptionsChange = viewModel::updateGlobalCodeSearch,
+                                onOpenCodeMatch = { match ->
+                                    viewModel.openCodeSearchMatch(
+                                        match = match,
+                                        onOpenSourceViewer = { navigateTo(WorkstationRoute.SOURCE_VIEWER) },
+                                        onOpenFileEditor = { navigateTo(WorkstationRoute.FILE_EDITOR) }
+                                    )
                                 },
-                                onOpenManifest = { navigateTo(WorkstationRoute.MANIFEST_INSPECTOR) },
-                                onOpenNative = { libPath ->
-                                    viewModel.selectElfLibrary(libPath)
-                                    navigateTo(WorkstationRoute.NATIVE_ANALYZER)
+                                onRunXref = viewModel::runCrossReferenceSearch
+                            )
+                        }
+                        composable(WorkstationRoute.REBUILD.route) {
+                            RebuildWorkspaceScreen(
+                                workspace = uiState.workspace,
+                                modifiedDocs = uiState.editedDocs,
+                                isRebuilding = uiState.isRebuildingApk,
+                                rebuildResult = uiState.rebuildResult,
+                                onPickApk = launchApkPicker,
+                                onOpenEditedDoc = { doc ->
+                                    if (doc.classDescriptor != null) {
+                                        viewModel.openClassSource(doc.classDescriptor, SourceViewerTab.SMALI)
+                                        navigateTo(WorkstationRoute.SOURCE_VIEWER)
+                                    } else {
+                                        viewModel.openEntryInCodeEditor(doc.displayPath) {
+                                            navigateTo(WorkstationRoute.FILE_EDITOR)
+                                        }
+                                    }
+                                },
+                                onDiscardEdit = viewModel::discardWorkspaceEdit,
+                                onTriggerRebuild = viewModel::triggerApkRebuild,
+                                onExportRebuiltApk = {
+                                    val base = uiState.workspace?.metadata?.displayName?.removeSuffix(".apk") ?: "app"
+                                    saveRebuiltApkLauncher.launch("${base}-rebuilt-signed.apk")
+                                },
+                                onInspectRebuiltApk = { apkPath ->
+                                    viewModel.inspectRebuiltApkFile(apkPath) {
+                                        navigateTo(WorkstationRoute.DASHBOARD)
+                                    }
                                 }
                             )
                         }
@@ -479,7 +549,12 @@ fun ReverseLabApp(viewModel: MainViewModel = viewModel()) {
         EntryPreviewDialog(
             title = previewTitle,
             content = previewContent,
-            onDismiss = viewModel::dismissPreview
+            onDismiss = viewModel::dismissPreview,
+            onOpenInEditor = {
+                viewModel.openEntryInCodeEditor(previewTitle) {
+                    navigateTo(WorkstationRoute.FILE_EDITOR)
+                }
+            }
         )
     }
 }

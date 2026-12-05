@@ -78,7 +78,7 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SteelCyan
 
-enum class CodeLanguage { JAVA, SMALI, XML, ASM }
+enum class CodeLanguage { JAVA, SMALI, XML, JSON, ASM }
 
 @Composable
 fun SectionHeader(
@@ -437,6 +437,18 @@ private fun highlightLine(line: String, language: CodeLanguage): AnnotatedString
                     addStyle(SpanStyle(color = CoralString), m.range.first, m.range.last + 1)
                 }
             }
+            CodeLanguage.JSON -> {
+                addStyle(SpanStyle(color = BoneWhite), 0, line.length)
+                Regex("\"([^\"\\\\]|\\\\.)*\"\\s*:").findAll(line).forEach { m ->
+                    addStyle(SpanStyle(color = SteelCyan), m.range.first, m.range.last)
+                }
+                Regex(":\\s*\"([^\"\\\\]|\\\\.)*\"").findAll(line).forEach { m ->
+                    addStyle(SpanStyle(color = CoralString), m.range.first + 1, m.range.last + 1)
+                }
+                Regex("\\b(true|false|null)\\b").findAll(line).forEach { m ->
+                    addStyle(SpanStyle(color = MutedGold, fontWeight = FontWeight.Medium), m.range.first, m.range.last + 1)
+                }
+            }
             CodeLanguage.ASM -> {
                 addStyle(SpanStyle(color = BoneWhite), 0, line.length)
                 Regex("0x[0-9a-fA-F]+").findAll(line).forEach { m ->
@@ -454,7 +466,8 @@ private fun highlightLine(line: String, language: CodeLanguage): AnnotatedString
 fun EntryPreviewDialog(
     title: String,
     content: ResourcePreviewContent,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenInEditor: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -478,7 +491,11 @@ fun EntryPreviewDialog(
                     is ResourcePreviewContent.TextOrXml -> {
                         CodeViewerPanel(
                             code = content.content,
-                            language = if (title.endsWith(".xml", true)) CodeLanguage.XML else CodeLanguage.JAVA,
+                            language = when {
+                                title.endsWith(".xml", true) -> CodeLanguage.XML
+                                title.endsWith(".json", true) -> CodeLanguage.JSON
+                                else -> CodeLanguage.JAVA
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -526,6 +543,16 @@ fun EntryPreviewDialog(
                 }
             }
         },
+        dismissButton = if (content is ResourcePreviewContent.TextOrXml && onOpenInEditor != null) {
+            {
+                TextButton(
+                    onClick = onOpenInEditor,
+                    modifier = Modifier.testTag("preview_open_in_editor_button")
+                ) {
+                    Text("Open in Editor", color = SteelCyan)
+                }
+            }
+        } else null,
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close", color = MutedGold)

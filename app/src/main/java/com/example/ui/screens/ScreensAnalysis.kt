@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
@@ -49,6 +50,7 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,15 +64,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.engine.ActiveWorkspace
 import com.example.model.AnalysisSettings
+import com.example.model.CodeSearchFileType
+import com.example.model.CodeSearchMatch
 import com.example.model.CrossReference
 import com.example.model.DecompiledClassResult
+import com.example.model.EditableFileKind
 import com.example.model.ElfAnalysisResult
-import com.example.model.SearchResultItem
-import com.example.model.SearchScope
+import com.example.model.SmaliValidationResult
+import com.example.model.WorkspaceFileDocument
+import com.example.ui.SourceViewerTab
 import com.example.ui.components.BadgeChip
 import com.example.ui.components.CodeLanguage
 import com.example.ui.components.CodeViewerPanel
 import com.example.ui.components.EmptyWorkspaceCard
+import com.example.ui.components.IntegratedCodeEditorPanel
 import com.example.ui.components.MetricTile
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.AmberWarn
@@ -78,6 +85,16 @@ import com.example.ui.theme.AshGray
 import com.example.ui.theme.BoneWhite
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.DeepGoldContainer
+import com.example.ui.theme.DimSteel
+import com.example.ui.theme.EmeraldOk
+import com.example.ui.theme.GraphiteElevated
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MutedGold
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SteelCyan
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.DeepGoldContainer
 import com.example.ui.theme.DimSteel
@@ -286,11 +303,18 @@ fun SourceViewerScreen(
     decompiled: DecompiledClassResult?,
     isLoading: Boolean,
     defaultShowSmali: Boolean,
+    preferredTab: SourceViewerTab?,
+    scrollToLine: Int?,
+    editedDocs: Map<String, WorkspaceFileDocument>,
     xrefResults: List<CrossReference>,
     isSearchingXrefs: Boolean,
     onPickClass: () -> Unit,
     onFindXrefs: (String) -> Unit,
-    onNavigateToClassByName: (String) -> Unit
+    onNavigateToClassByName: (String) -> Unit,
+    onValidateSmali: (String) -> SmaliValidationResult,
+    onSaveSmaliEdit: (DecompiledClassResult, String) -> Unit,
+    onDiscardSmaliEdit: (String) -> Unit,
+    onGoToRebuild: () -> Unit
 ) {
     if (isLoading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -304,7 +328,7 @@ fun SourceViewerScreen(
     if (decompiled == null) {
         EmptyWorkspaceCard(
             title = "No Class Selected",
-            description = "Select any class in DEX Explorer to decompile Dalvik bytecode to Java-like source and Smali.",
+            description = "Select any class in DEX Explorer to inspect Java IR (read-only) and edit Smali bytecode for APK rebuilding.",
             actionLabel = "Browse DEX Classes",
             icon = Icons.Default.Code,
             onAction = onPickClass
@@ -312,21 +336,48 @@ fun SourceViewerScreen(
         return
     }
 
-    var showSmali by remember(decompiled.descriptor, defaultShowSmali) { mutableStateOf(defaultShowSmali) }
-    var showXrefTab by remember { mutableStateOf(false) }
-    var jumpLine by remember(decompiled.descriptor) { mutableStateOf<Int?>(null) }
+    val initialTab = preferredTab ?: if (defaultShowSmali) SourceViewerTab.SMALI else SourceViewerTab.JAVA_IR
+    var activeTab by remember(decompiled.descriptor, preferredTab) { mutableStateOf(initialTab) }
+    var jumpLine by remember(decompiled.descriptor, scrollToLine) { mutableStateOf(scrollToLine) }
     var methodMenuOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(preferredTab, scrollToLine) {
+        if (preferredTab != null) activeTab = preferredTab
+        if (scrollToLine != null) jumpLine = scrollToLine
+    }
+
+    val smaliKey = "smali:${decompiled.descriptor}"
+    val editedSmaliDoc = editedDocs[smaliKey]
+    val currentSavedSmali = editedSmaliDoc?.savedContent ?: decompiled.smaliSource
+    val isSmaliModified = editedSmaliDoc?.isModifiedInWorkspace == true
 
     Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Class Header + Mode Switch
         Surface(
             color = CarbonSurface,
             shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, SlateBorder),
+            border = BorderStroke(1.dp, if (isSmaliModified) MutedGold else SlateBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(decompiled.fullName, style = MaterialTheme.typography.titleSmall, color = BoneWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        decompiled.fullName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = BoneWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isSmaliModified) {
+                        Spacer(Modifier.width(6.dp))
+                        BadgeChip("SMALI EDITED", EmeraldOk, DeepGoldContainer)
+                    }
+                }
                 if (decompiled.decompilationNotes.isNotEmpty()) {
                     Text(
                         decompiled.decompilationNotes.joinToString(" • "),
@@ -340,23 +391,23 @@ fun SourceViewerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FilterChip(
-                        selected = !showSmali && !showXrefTab,
-                        onClick = { showSmali = false; showXrefTab = false },
+                        selected = activeTab == SourceViewerTab.JAVA_IR,
+                        onClick = { activeTab = SourceViewerTab.JAVA_IR },
                         label = { Text("Java IR") },
                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = DeepGoldContainer, selectedLabelColor = ChampagneGold),
                         modifier = Modifier.testTag("source_mode_java_chip")
                     )
                     FilterChip(
-                        selected = showSmali && !showXrefTab,
-                        onClick = { showSmali = true; showXrefTab = false },
-                        label = { Text("Smali") },
+                        selected = activeTab == SourceViewerTab.SMALI,
+                        onClick = { activeTab = SourceViewerTab.SMALI },
+                        label = { Text(if (isSmaliModified) "Smali *" else "Smali") },
                         colors = FilterChipDefaults.filterChipColors(selectedContainerColor = DeepGoldContainer, selectedLabelColor = ChampagneGold),
                         modifier = Modifier.testTag("source_mode_smali_chip")
                     )
                     FilterChip(
-                        selected = showXrefTab,
+                        selected = activeTab == SourceViewerTab.XREFS,
                         onClick = {
-                            showXrefTab = true
+                            activeTab = SourceViewerTab.XREFS
                             onFindXrefs(decompiled.fullName.substringAfterLast('.'))
                         },
                         label = { Text("Xrefs") },
@@ -366,7 +417,18 @@ fun SourceViewerScreen(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    if (decompiled.methodLineMap.isNotEmpty() && !showSmali && !showXrefTab) {
+                    if (isSmaliModified) {
+                        OutlinedButton(
+                            onClick = onGoToRebuild,
+                            border = BorderStroke(1.dp, MutedGold),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("source_go_rebuild_button")
+                        ) {
+                            Icon(Icons.Default.Build, contentDescription = null, tint = MutedGold, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Rebuild", style = MaterialTheme.typography.labelMedium, color = ChampagneGold)
+                        }
+                    } else if (decompiled.methodLineMap.isNotEmpty() && activeTab == SourceViewerTab.JAVA_IR) {
                         Box {
                             OutlinedButton(
                                 onClick = { methodMenuOpen = true },
@@ -396,49 +458,70 @@ fun SourceViewerScreen(
             }
         }
 
-        if (showXrefTab) {
-            if (isSearchingXrefs) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MutedGold)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (xrefResults.isEmpty()) {
-                        item {
-                            Text("No static cross-references found for ${decompiled.fullName.substringAfterLast('.')}.", color = AshGray, modifier = Modifier.padding(12.dp))
-                        }
+        when (activeTab) {
+            SourceViewerTab.XREFS -> {
+                if (isSearchingXrefs) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MutedGold)
                     }
-                    items(xrefResults) { xref ->
-                        Surface(
-                            color = CarbonSurface,
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(1.dp, SlateBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onNavigateToClassByName(xref.sourceClass) }
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    BadgeChip(xref.kind.label.uppercase(), MutedGold, DeepGoldContainer)
-                                    Text(xref.sourceClass, style = MaterialTheme.typography.labelLarge, color = BoneWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (xrefResults.isEmpty()) {
+                            item {
+                                Text("No static cross-references found for ${decompiled.fullName.substringAfterLast('.')}.", color = AshGray, modifier = Modifier.padding(12.dp))
+                            }
+                        }
+                        items(xrefResults) { xref ->
+                            Surface(
+                                color = CarbonSurface,
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, SlateBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateToClassByName(xref.sourceClass) }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        BadgeChip(xref.kind.label.uppercase(), MutedGold, DeepGoldContainer)
+                                        Text(xref.sourceClass, style = MaterialTheme.typography.labelLarge, color = BoneWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text("in ${xref.sourceMethod}", style = MaterialTheme.typography.labelSmall, color = SteelCyan)
+                                    Text(xref.detail, style = MaterialTheme.typography.labelSmall, color = AshGray)
                                 }
-                                Text("in ${xref.sourceMethod}", style = MaterialTheme.typography.labelSmall, color = SteelCyan)
-                                Text(xref.detail, style = MaterialTheme.typography.labelSmall, color = AshGray)
                             }
                         }
                     }
                 }
             }
-        } else {
-            CodeViewerPanel(
-                code = if (showSmali) decompiled.smaliSource else decompiled.javaSource,
-                language = if (showSmali) CodeLanguage.SMALI else CodeLanguage.JAVA,
-                scrollToLine = if (!showSmali) jumpLine else null,
-                modifier = Modifier.fillMaxSize()
-            )
+            SourceViewerTab.JAVA_IR -> {
+                IntegratedCodeEditorPanel(
+                    fileKey = "java:${decompiled.descriptor}",
+                    initialSavedText = decompiled.javaSource,
+                    originalBaselineText = decompiled.javaSource,
+                    language = CodeLanguage.JAVA,
+                    isEditable = false,
+                    readOnlyReason = "Java-like decompiled source is read-only. Recompile edits via Smali (switch to Smali tab).",
+                    scrollToLine = jumpLine,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            SourceViewerTab.SMALI -> {
+                IntegratedCodeEditorPanel(
+                    fileKey = smaliKey,
+                    initialSavedText = currentSavedSmali,
+                    originalBaselineText = decompiled.smaliSource,
+                    language = CodeLanguage.SMALI,
+                    isEditable = true,
+                    scrollToLine = jumpLine,
+                    onValidate = onValidateSmali,
+                    onSaveToWorkspace = { updated -> onSaveSmaliEdit(decompiled, updated) },
+                    onDiscardWorkspaceEdit = { onDiscardSmaliEdit(smaliKey) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -669,20 +752,22 @@ fun NativeAnalyzerScreen(
 fun SearchScreen(
     workspace: ActiveWorkspace?,
     query: String,
-    scope: SearchScope,
-    results: List<SearchResultItem>,
+    caseSensitive: Boolean,
+    useRegex: Boolean,
+    fileTypeFilter: CodeSearchFileType,
+    results: List<CodeSearchMatch>,
+    isSearchingGlobal: Boolean,
+    searchError: String?,
     xrefQuery: String,
     xrefResults: List<CrossReference>,
     isSearchingXrefs: Boolean,
     onPickApk: () -> Unit,
-    onQueryChange: (String, SearchScope) -> Unit,
-    onRunXref: (String) -> Unit,
-    onOpenClass: (String) -> Unit,
-    onOpenManifest: () -> Unit,
-    onOpenNative: (String) -> Unit
+    onSearchOptionsChange: (String, Boolean, Boolean, CodeSearchFileType) -> Unit,
+    onOpenCodeMatch: (CodeSearchMatch) -> Unit,
+    onRunXref: (String) -> Unit
 ) {
     if (workspace == null) {
-        EmptyWorkspaceCard("No Active Workspace", "Import an APK to search classes, strings, URLs, manifest components, resources, and cross-references.", "Open APK", Icons.Default.Search, onPickApk)
+        EmptyWorkspaceCard("No Active Workspace", "Import an APK to search inside decompiled Java IR, Smali code, XML, JSON, symbols, and strings.", "Open APK", Icons.Default.Search, onPickApk)
         return
     }
     var modeTab by remember { mutableIntStateOf(0) }
@@ -700,7 +785,7 @@ fun SearchScreen(
                 )
             }
         ) {
-            Tab(selected = modeTab == 0, onClick = { modeTab = 0 }, text = { Text("Global Search") })
+            Tab(selected = modeTab == 0, onClick = { modeTab = 0 }, text = { Text("Global Code Search") })
             Tab(selected = modeTab == 1, onClick = { modeTab = 1 }, text = { Text("Cross-References") })
         }
 
@@ -708,55 +793,149 @@ fun SearchScreen(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { onQueryChange(it, scope) },
-                    placeholder = { Text("Search classes, URLs, strings, permissions, symbols...") },
+                    onValueChange = { onSearchOptionsChange(it, caseSensitive, useRegex, fileTypeFilter) },
+                    placeholder = { Text("Search inside Java, Smali, XML, JSON, strings...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MutedGold) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("global_search_input")
                 )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = caseSensitive,
+                        onClick = { onSearchOptionsChange(query, !caseSensitive, useRegex, fileTypeFilter) },
+                        label = { Text("Match Case (Aa)") },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = DeepGoldContainer, selectedLabelColor = ChampagneGold),
+                        modifier = Modifier.testTag("search_case_sensitive_chip")
+                    )
+                    FilterChip(
+                        selected = useRegex,
+                        onClick = { onSearchOptionsChange(query, caseSensitive, !useRegex, fileTypeFilter) },
+                        label = { Text("Regex (.*)") },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = DeepGoldContainer, selectedLabelColor = ChampagneGold),
+                        modifier = Modifier.testTag("search_regex_chip")
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text("${results.size} hits", style = MaterialTheme.typography.labelMedium, color = AshGray)
+                }
+
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(SearchScope.entries) { sc ->
+                    items(CodeSearchFileType.entries) { ft ->
                         FilterChip(
-                            selected = scope == sc,
-                            onClick = { onQueryChange(query, sc) },
-                            label = { Text(sc.label) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = DeepGoldContainer, selectedLabelColor = ChampagneGold)
+                            selected = fileTypeFilter == ft,
+                            onClick = { onSearchOptionsChange(query, caseSensitive, useRegex, ft) },
+                            label = { Text(ft.label) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = DeepGoldContainer, selectedLabelColor = ChampagneGold),
+                            modifier = Modifier.testTag("search_filter_${ft.name}")
                         )
                     }
                 }
+
+                if (!searchError.isNullOrBlank()) {
+                    Text(searchError, style = MaterialTheme.typography.labelSmall, color = CrimsonAlert)
+                }
             }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                items(results) { item ->
-                    Surface(
-                        color = CarbonSurface,
-                        shape = MaterialTheme.shapes.small,
-                        border = BorderStroke(1.dp, SlateBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                when (item.scope) {
-                                    SearchScope.CLASSES -> onOpenClass(item.targetId)
-                                    SearchScope.MANIFEST -> onOpenManifest()
-                                    SearchScope.NATIVE -> onOpenNative(item.targetId)
-                                    SearchScope.STRINGS -> {
+
+            if (isSearchingGlobal) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(color = MutedGold)
+                        Text("Scanning Java IR, Smali, XML, and workspace assets...", style = MaterialTheme.typography.labelMedium, color = AshGray)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (results.isEmpty() && query.trim().length >= 2 && searchError == null) {
+                        item {
+                            Text(
+                                "No code matches found for \"$query\" in ${fileTypeFilter.label}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AshGray,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                    items(results, key = { it.id }) { match ->
+                        Surface(
+                            color = CarbonSurface,
+                            shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, SlateBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (match.fileKey.startsWith("str:")) {
                                         modeTab = 1
-                                        xrefInput = item.targetId.take(40)
-                                        onRunXref(xrefInput)
+                                        xrefInput = match.fileKey.removePrefix("str:").take(50)
                                     }
-                                    else -> Unit
+                                    onOpenCodeMatch(match)
+                                }
+                                .testTag("search_match_card_${match.lineNumber}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = match.className ?: match.fileName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = ChampagneGold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        BadgeChip("L${match.lineNumber}", SteelCyan, GraphiteElevated)
+                                        if (match.matchCountInFile > 1) {
+                                            BadgeChip("${match.matchCountInFile}x", MutedGold, DeepGoldContainer)
+                                        }
+                                        BadgeChip(match.fileType.label.uppercase(), BoneWhite, GraphiteElevated)
+                                    }
+                                }
+                                Text(
+                                    text = match.fileName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DimSteel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                match.contextBefore?.let { before ->
+                                    Text(
+                                        text = before.trim(),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DimSteel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = match.matchingLine.trim(),
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = BoneWhite,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                match.contextAfter?.let { after ->
+                                    Text(
+                                        text = after.trim(),
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DimSteel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
-                    ) {
-                        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(item.title, style = MaterialTheme.typography.labelLarge, color = BoneWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(item.subtitle, style = MaterialTheme.typography.labelSmall, color = AshGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            BadgeChip(item.badge, MutedGold, DeepGoldContainer)
                         }
                     }
                 }
